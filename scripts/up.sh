@@ -43,20 +43,38 @@ for dir in tenants/*/; do
     --dry-run=client -o yaml | kubectl apply --server-side -f -
 done
 
+# Kind on podman cuts off all traffic for any pod that a NetworkPolicy selects
+# (kindnet, seen 2026-12-24), so Flux's own policies are off here, on Kind only.
 charts=oci://ghcr.io/controlplaneio-fluxcd/charts
 helm upgrade --install flux-operator "$charts/flux-operator" --version "$FLUX_OPERATOR_VERSION" \
-  -n flux-system --create-namespace --wait --timeout 5m >/dev/null
+  -n flux-system --create-namespace --set web.networkPolicy.create=false --wait --timeout 3m >/dev/null
 helm upgrade --install flux "$charts/flux-instance" --version "$FLUX_OPERATOR_VERSION" \
-  -n flux-system -f cluster/flux-values.yaml >/dev/null
-log "Flux installed; waiting for it to deploy everything (up to 10 minutes)"
+  -n flux-system -f cluster/flux-values.yaml --set instance.cluster.networkPolicy=false >/dev/null
+log "Flux installed; waiting up to 5 minutes for it to deploy everything"
 
-for _ in $(seq 120); do
-  if kubectl get kustomization hello-spiffe -n hello-spiffe -o json 2>/dev/null |
-    jq -e 'any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null; then
+# One line per resource that isn't Ready, with Flux's own explanation.
+not_ready() {
+  local kind
+  for kind in fluxinstances gitrepositories ocirepositories kustomizations.kustomize.toolkit.fluxcd.io helmreleases; do
+    kubectl get "$kind" -A -o json 2>/dev/null | jq -r '.items[]
+      | (.status.conditions // [] | map(select(.type == "Ready")) | first) as $c
+      | select($c.status != "True")
+      | "  \(.kind)/\(.metadata.name): \($c.message // "waiting")"[:200]' || true
+  done
+}
+app_ready() {
+  kubectl get kustomizations.kustomize.toolkit.fluxcd.io hello-spiffe -n hello-spiffe -o json 2>/dev/null |
+    jq -e 'any(.status.conditions[]?; .type == "Ready" and .status == "True")' >/dev/null
+}
+last=
+end=$((SECONDS + 300))
+while [ "$SECONDS" -lt "$end" ]; do
+  if app_ready; then
     log "ready; next: scripts/check.sh $1"
     exit 0
   fi
+  now=$(not_ready)
+  if [ "$now" != "$last" ]; then log "waiting on:"; echo "$now" >&2; last=$now; fi
   sleep 5
 done
-kubectl get fluxinstances,gitrepositories,ocirepositories,kustomizations,helmreleases -A >&2 || true
-die "timed out; the status above shows what is stuck"
+die "timed out; the last list above shows what is stuck"

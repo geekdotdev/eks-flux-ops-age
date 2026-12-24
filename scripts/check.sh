@@ -8,9 +8,10 @@ need age-keygen jq kubectl sops
 NS=hello-spiffe
 ID=spiffe://eks-flux.internal/ns/$NS/sa
 SECRET=examples/hello-spiffe/deploy/secret.sops.yaml
+INTRUDER=intruder-$RANDOM   # new each run, so old log lines can't match
 tmp=$(mktemp -d)
 cleanup() {
-  kubectl delete deployment,serviceaccount intruder -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  kubectl delete deployment,serviceaccount "$INTRUDER" -n "$NS" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -22,7 +23,8 @@ check() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; f
 # Retries for up to a minute.
 eventually() { local _; for _ in $(seq 20); do "$@" && return 0; sleep 3; done; return 1; }
 logs() { kubectl logs -n "$NS" "deployment/$1" --tail=-1 2>/dev/null; }
-logged() { logs "$1" | grep -F "$2" | grep -qF "$3"; }
+# No grep -q on a pipe: it stops early, and pipefail reports that as a failure.
+logged() { logs "$1" | grep -F "$2" | grep -F "$3" >/dev/null; }
 
 kubectl get --raw /readyz >/dev/null 2>&1 || die "can't reach the cluster; run scripts/up.sh $1"
 
@@ -47,15 +49,18 @@ check "3b. server verified the client" eventually logged hello-spiffe-server "se
 
 # 4. The same client under another service account gets a valid certificate,
 #    and the server refuses it because of its ID.
-kubectl create serviceaccount intruder -n "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl create serviceaccount "$INTRUDER" -n "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl get deployment hello-spiffe-client -n "$NS" -o json |
-  jq '{apiVersion, kind, metadata: {name: "intruder", namespace: .metadata.namespace}, spec: .spec}
-      | .spec.selector.matchLabels = {app: "intruder"} | .spec.template.metadata.labels = {app: "intruder"}
-      | .spec.template.spec.serviceAccountName = "intruder" | .spec.template.spec.serviceAccount = "intruder"' |
+  jq --arg name "$INTRUDER" '{apiVersion, kind, metadata: {name: $name, namespace: .metadata.namespace}, spec: .spec}
+      | .spec.selector.matchLabels = {app: $name} | .spec.template.metadata.labels = {app: $name}
+      | .spec.template.spec.serviceAccountName = $name | .spec.template.spec.serviceAccount = $name' |
   kubectl apply -f - >/dev/null
-check "4a. server refused another identity" eventually logged hello-spiffe-server "unexpected ID" "$ID/intruder"
-got_in() { logs intruder | grep -q "got greeting"; }
-if got_in; then fail "4b. the intruder got the greeting"; else pass "4b. the intruder got nothing"; fi
+check "4a. server refused another identity" eventually logged hello-spiffe-server "unexpected ID" "$ID/$INTRUDER"
+got_nothing() {
+  logs "$INTRUDER" > "$tmp/intruder" && grep -q "request failed" "$tmp/intruder" &&
+    ! grep -q "got greeting" "$tmp/intruder"
+}
+check "4b. the intruder tried and got nothing" eventually got_nothing
 
 # 5. Certificates last an hour, so a renewal shows up only in an older cluster.
 serials=$(logs hello-spiffe-client | sed -n 's/.* serial=\([0-9]*\).*/\1/p' | sort -u | wc -l | tr -d ' ')
@@ -73,7 +78,7 @@ fi
 # 6. The app's Flux account is confined to its namespace.
 tenant() { kubectl --as="system:serviceaccount:$NS:flux" "$@"; }
 allowed() { tenant create configmap probe --from-literal=a=b --dry-run=server -n "$1" >/dev/null 2>"$tmp/err"; }
-refused() { ! allowed "$1" && grep -q Forbidden "$tmp/err"; }
+refused() { ! allowed "$1" && grep -qi "is forbidden" "$tmp/err"; }
 check "6a. tenant can deploy to its own namespace" allowed "$NS"
 check "6b. tenant can't deploy to another namespace" refused default
 no_secrets() { [ "$(tenant auth can-i get secrets -n "$1" 2>/dev/null)" = no ]; }

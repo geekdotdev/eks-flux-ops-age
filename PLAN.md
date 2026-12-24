@@ -128,9 +128,9 @@ means changing the URL and path.
 
 ## Build order
 
-Steps 1–3 were built and checked locally on 2026-12-24. Nothing has run on a
-cluster yet. `cluster/eks.yaml.tmpl`, `cluster/kind.yaml` and the `up.sh`,
-`down.sh` and `check.sh` scripts come with steps 4 and 5.
+Steps 1–4 were done on 2026-12-24. On Kind, every check passes,
+including certificate renewal without a restart. EKS support in the scripts
+and `cluster/eks.yaml.tmpl` come with step 5.
 
 1. **Safety first:** `.gitignore`, keys, `.sops.yaml`, plaintext check and hook.
 2. **Example app:** code, tests, image, encrypted Secret.
@@ -164,20 +164,18 @@ cluster yet. `cluster/eks.yaml.tmpl`, `cluster/kind.yaml` and the `up.sh`,
 ## Needed from you
 
 - **Region:** set `AWS_REGION` when you run `up.sh eks`.
-- **GitHub:** `gh` returned "Bad credentials"; run `gh auth login`.
 - **Image:** push the tag `hello-spiffe/v0.1.0` to publish the version the
   example uses. Kind can load a local build instead.
 - **Container package:** a new GHCR package may start private. If so, make it
   public once in GitHub's settings.
-- **Approval** before the first push and before creating the EKS cluster.
+- **Approval** before creating the EKS cluster.
 
 ## Not yet verified
 
 - That this `eksctl` build accepts Kubernetes 1.36. The offline check stopped
   at AWS authentication.
-- That `autoApproveNonSPIFFE` approves the self-signed CA request as its chart
-  documentation says. Kind will show this.
-- That the CSI driver's mounted files work with the app's non-root user.
+- Flux's NetworkPolicies. Kind on podman cuts off all traffic for pods they
+  select, so `up.sh` turns them off there. EKS will be their first test.
 
 The cert-manager and csi-driver-spiffe images all have arm64 builds (checked
 2026-12-24). The Flux images haven't been checked.
