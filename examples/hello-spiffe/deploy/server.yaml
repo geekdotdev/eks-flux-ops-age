@@ -1,0 +1,85 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: server
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello-spiffe-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hello-spiffe-server
+  template:
+    metadata:
+      labels:
+        app: hello-spiffe-server
+    spec:
+      # Decides the SPIFFE ID: spiffe://eks-flux.internal/ns/hello-spiffe/sa/server
+      serviceAccountName: server
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: ghcr.io/geekdotdev/hello-spiffe:0.1.0
+          args: [server]
+          env:
+            - name: PEER_SPIFFE_ID
+              value: spiffe://eks-flux.internal/ns/hello-spiffe/sa/client
+          ports:
+            - name: mtls
+              containerPort: 8443
+            - name: health
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /
+              port: health
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: spiffe
+              mountPath: /var/run/secrets/spiffe.io
+              readOnly: true
+            - name: greeting
+              mountPath: /etc/hello-spiffe
+              readOnly: true
+      volumes:
+        - name: spiffe
+          csi:
+            driver: spiffe.csi.cert-manager.io
+            readOnly: true
+            volumeAttributes:
+              # Lets the non-root user read the private key.
+              spiffe.csi.cert-manager.io/fs-group: "65532"
+        - name: greeting
+          secret:
+            secretName: hello-spiffe
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello-spiffe-server
+spec:
+  selector:
+    app: hello-spiffe-server
+  ports:
+    - name: mtls
+      port: 8443
+      targetPort: mtls

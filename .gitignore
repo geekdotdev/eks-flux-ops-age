@@ -1,0 +1,8 @@
+# age private keys. Never commit these; back them up somewhere safe.
+keys/
+*.agekey
+
+# Per-cluster kubeconfigs
+.kube/
+
+.DS_Store

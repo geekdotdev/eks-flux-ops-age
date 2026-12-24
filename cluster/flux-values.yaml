@@ -1,0 +1,16 @@
+# Values for the flux-instance chart (oci://ghcr.io/controlplaneio-fluxcd/charts/flux-instance).
+instance:
+  distribution:
+    version: "2.10.2"
+  cluster:
+    # Blocks cross-namespace references. Anything that names no service account
+    # runs as its namespace's "default" account, which has no permissions.
+    multitenant: true
+    networkPolicy: true
+  sync:
+    kind: GitRepository
+    url: https://github.com/geekdotdev/eks-flux-ops-age.git
+    ref: refs/heads/main
+    path: clusters/demo
+  # Don't set kustomize-controller's --sops-age-secret here: it is a fallback
+  # key for every tenant, which would undo one key per app.

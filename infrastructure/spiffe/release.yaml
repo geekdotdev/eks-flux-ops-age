@@ -1,0 +1,62 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: cert-manager-csi-driver-spiffe
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: oci://quay.io/jetstack/charts/cert-manager-csi-driver-spiffe
+  ref:
+    tag: v0.16.0
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cert-manager-csi-driver-spiffe
+  namespace: flux-system
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: cert-manager-csi-driver-spiffe
+  releaseName: cert-manager-csi-driver-spiffe
+  targetNamespace: cert-manager
+  storageNamespace: cert-manager
+  serviceAccountName: helm-controller
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    app:
+      # IDs are spiffe://eks-flux.internal/ns/<namespace>/sa/<serviceaccount>.
+      # Workloads name their peers by these IDs, so changing this breaks them.
+      trustDomain: eks-flux.internal
+      certificateRequestDuration: 1h
+      issuer:
+        name: spiffe-ca
+        kind: ClusterIssuer
+        group: cert-manager.io
+      approver:
+        # Replaces cert-manager's own approver for every other issuer.
+        autoApproveNonSPIFFE: true
+      driver:
+        # Gives every pod the CA as ca.crt. Only the certificate is mounted
+        # into the driver, not the CA's private key.
+        sourceCABundle: /var/run/secrets/spiffe-ca/ca.crt
+        volumes:
+          - name: spiffe-ca
+            secret:
+              secretName: spiffe-ca
+              items:
+                - key: ca.crt
+                  path: ca.crt
+        volumeMounts:
+          - name: spiffe-ca
+            mountPath: /var/run/secrets/spiffe-ca
+            readOnly: true

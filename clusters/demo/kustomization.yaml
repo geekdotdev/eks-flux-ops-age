@@ -1,0 +1,7 @@
+# What Flux reads first. Order: cert-manager, then spiffe, then tenants.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - cert-manager.yaml
+  - spiffe.yaml
+  - tenants.yaml
