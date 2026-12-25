@@ -9,7 +9,7 @@ spec:
   sourceRef:
     kind: GitRepository
     name: flux-system
-  path: ./infrastructure/spiffe
+  path: ./infrastructure/spiffe/cert-manager
   serviceAccountName: kustomize-controller
   interval: 10m
   retryInterval: 1m

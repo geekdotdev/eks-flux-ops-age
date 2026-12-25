@@ -12,7 +12,8 @@ from cert-manager's `csi-driver-spiffe`. An example Go app exercises all of it.
 
 | Topic | Choice | Reason |
 |---|---|---|
-| SPIFFE | cert-manager `csi-driver-spiffe` | Certificates as files, with no SPIRE server or agents |
+| SPIFFE | cert-manager `csi-driver-spiffe` by default | Certificates as files, with no SPIRE server or agents |
+| SPIFFE, second option | SPIRE, chosen per cluster | DNS names in certificates, and the Workload API |
 | Provisioning | `eksctl` ClusterConfig and shell scripts | Your choice; close to an earlier project |
 | Lifetime | Brought up and torn down; public subnets, no NAT gateway | Your choice; cheapest |
 | Age keys | One per app, in that app's namespace | A leaked key exposes one app |
@@ -34,15 +35,18 @@ cluster/
   eks.yaml.tmpl              eksctl ClusterConfig; AWS_REGION is required, no default
   kind.yaml                  local cluster for testing without AWS
   flux-values.yaml           FluxInstance: multitenant, syncs clusters/demo
-clusters/demo/               what Flux reads first: ordered Kustomizations
+clusters/demo/               what Flux reads first, with cert-manager issuing
+clusters/demo-spire/         the same, with SPIRE issuing
 infrastructure/
   cert-manager/              HelmRelease, default approver off
-  spiffe/                    CA, ClusterIssuer and csi-driver-spiffe
+  spiffe/cert-manager/       CA, ClusterIssuer and csi-driver-spiffe
+  spiffe/spire/              SPIRE server, agents and CSI driver
 tenants/
   hello-spiffe/              namespace, RBAC, GitRepository, Kustomization
 examples/hello-spiffe/       stands in for a separate application repository
   main.go, main_test.go, go.mod, Containerfile
-  deploy/                    Deployments, Service, secret.sops.yaml
+  deploy/base/               Deployments, Service, secret.sops.yaml
+  deploy/overlays/           cert-manager (files) and spire (socket)
 scripts/                     up.sh, down.sh, new-key.sh, check-encrypted.sh, check.sh
 .github/workflows/           test and image build
 .sops.yaml                   recipients by path
@@ -82,7 +86,7 @@ anyone who can read Secrets in the namespace can read the value.
 
 **Back up `keys/`.** Keys outlive each cluster, and `up.sh` reinstalls them.
 
-### SPIFFE
+### SPIFFE with cert-manager
 
 - IDs look like `spiffe://eks-flux.internal/ns/<namespace>/sa/<serviceaccount>`.
 - Pods mount `tls.crt`, `tls.key` and `ca.crt`. Certificates last one hour and
@@ -98,6 +102,22 @@ anyone who can read Secrets in the namespace can read the value.
   ordering one after the other would deadlock.
 - The driver mounts only the CA's `ca.crt`, never its private key.
 - The CA is self-signed and new for each cluster.
+
+### SPIFFE with SPIRE
+
+A cluster uses one or the other: `up.sh kind` or `up.sh kind-spire`. Each
+`clusters/` folder selects the platform folder and, through `${spiffe}`, the
+overlay its tenants deploy.
+
+- SPIFFE IDs are the same, so checks between workloads don't change. The two
+  have different CAs, so workloads in one cluster don't trust the other's.
+- Pods mount a socket instead of files. `go-spiffe` reads it when
+  `SPIFFE_ENDPOINT_SOCKET` is set. Software that needs files would need a
+  `spiffe-helper` sidecar.
+- Certificates also carry the DNS names of any Service in front of the pod.
+- There is no cert-manager. If one is added, leave its default approver on.
+- The SPIRE server keeps its CA key on a volume, so **EKS would need the EBS
+  CSI driver**, which the EKS details below leave out.
 
 ### Tenants
 

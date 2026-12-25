@@ -1,0 +1,7 @@
+# Not deployable alone: an overlay supplies the "spiffe" volume.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - secret.sops.yaml
+  - server.yaml
+  - client.yaml

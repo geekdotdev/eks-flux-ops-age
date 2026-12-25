@@ -1,0 +1,29 @@
+# Certificates over the Workload API, from SPIRE. The volume holds a socket.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          spec:
+            volumes:
+              - name: spiffe
+                csi:
+                  driver: csi.spiffe.io
+                  readOnly: true
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value:
+          name: SPIFFE_ENDPOINT_SOCKET
+          value: unix:///var/run/secrets/spiffe.io/spire-agent.sock

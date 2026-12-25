@@ -16,3 +16,7 @@ spec:
   timeout: 5m
   prune: true
   wait: true
+  postBuild:
+    substitute:
+      # Which overlay tenants deploy: cert-manager or spire.
+      spiffe: cert-manager

@@ -1,0 +1,8 @@
+# What Flux reads first, with SPIRE issuing SPIFFE certificates. No cert-manager.
+# If you add it for other certificates, leave its default approver on:
+# infrastructure/cert-manager turns it off because csi-driver-spiffe replaces it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - spiffe.yaml
+  - tenants.yaml

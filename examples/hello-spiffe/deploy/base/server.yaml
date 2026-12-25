@@ -54,6 +54,7 @@ spec:
             limits:
               memory: 64Mi
           volumeMounts:
+            # The volume comes from the overlay.
             - name: spiffe
               mountPath: /var/run/secrets/spiffe.io
               readOnly: true
@@ -61,13 +62,6 @@ spec:
               mountPath: /etc/hello-spiffe
               readOnly: true
       volumes:
-        - name: spiffe
-          csi:
-            driver: spiffe.csi.cert-manager.io
-            readOnly: true
-            volumeAttributes:
-              # Lets the non-root user read the private key.
-              spiffe.csi.cert-manager.io/fs-group: "65532"
         - name: greeting
           secret:
             secretName: hello-spiffe

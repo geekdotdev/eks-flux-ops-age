@@ -1,6 +1,6 @@
 // hello-spiffe shows two workloads authenticating each other with SPIFFE
-// certificates from cert-manager's csi-driver-spiffe, and one of them reading a
-// secret that Flux decrypted from git.
+// certificates, from either cert-manager's csi-driver-spiffe or SPIRE, and one of
+// them reading a secret that Flux decrypted from git.
 //
 //	hello-spiffe server   serves a greeting over mutual TLS
 //	hello-spiffe client   fetches it in a loop
@@ -37,13 +37,16 @@ func run(ctx context.Context, args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: hello-spiffe server|client")
 	}
-	// The one SPIFFE ID this process talks to. The certificates have no DNS
-	// names, so this check replaces hostname verification.
+	// The one SPIFFE ID this process talks to. This check replaces hostname
+	// verification: not every issuer puts DNS names in its certificates.
 	peer, err := spiffeid.FromString(os.Getenv("PEER_SPIFFE_ID"))
 	if err != nil {
 		return fmt.Errorf("PEER_SPIFFE_ID: %w", err)
 	}
-	certs := fileSource{dir: env("SPIFFE_DIR", "/var/run/secrets/spiffe.io")}
+	certs, err := newSource(ctx)
+	if err != nil {
+		return err
+	}
 
 	switch args[0] {
 	case "server":
@@ -62,14 +65,14 @@ func env(name, fallback string) string {
 	return fallback
 }
 
-func serverTLS(certs fileSource, peer spiffeid.ID) *tls.Config {
+func serverTLS(certs source, peer spiffeid.ID) *tls.Config {
 	cfg := tlsconfig.MTLSServerConfig(certs, certs, tlsconfig.AuthorizeID(peer))
 	// A resumed session would skip the peer check above.
 	cfg.SessionTicketsDisabled = true
 	return cfg
 }
 
-func httpClient(certs fileSource, peer spiffeid.ID) *http.Client {
+func httpClient(certs source, peer spiffeid.ID) *http.Client {
 	return &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
@@ -96,7 +99,7 @@ func greetingHandler(path string) http.Handler {
 }
 
 // healthHandler is served without TLS, because kubelet probes have no SVID.
-func healthHandler(certs fileSource, greetingFile string) http.Handler {
+func healthHandler(certs source, greetingFile string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, certErr := certs.GetX509SVID()
 		_, secretErr := os.Stat(greetingFile)
@@ -109,7 +112,7 @@ func healthHandler(certs fileSource, greetingFile string) http.Handler {
 	})
 }
 
-func serve(ctx context.Context, certs fileSource, peer spiffeid.ID, greetingFile string) error {
+func serve(ctx context.Context, certs source, peer spiffeid.ID, greetingFile string) error {
 	api := &http.Server{
 		Addr:              ":8443",
 		Handler:           greetingHandler(greetingFile),
@@ -137,7 +140,7 @@ func serve(ctx context.Context, certs fileSource, peer spiffeid.ID, greetingFile
 	return errors.Join(err, api.Shutdown(shutdown), health.Shutdown(shutdown))
 }
 
-func poll(ctx context.Context, certs fileSource, peer spiffeid.ID, url string) error {
+func poll(ctx context.Context, certs source, peer spiffeid.ID, url string) error {
 	client := httpClient(certs, peer)
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
@@ -173,6 +176,7 @@ func fetch(ctx context.Context, client *http.Client, url string) error {
 	}
 	cert := resp.TLS.PeerCertificates[0]
 	slog.Info("got greeting", "bytes", len(body), "peer", cert.URIs[0].String(),
-		"serial", cert.SerialNumber.String(), "expires", cert.NotAfter)
+		"serial", cert.SerialNumber.String(), "expires", cert.NotAfter,
+		"dns", cert.DNSNames)
 	return nil
 }

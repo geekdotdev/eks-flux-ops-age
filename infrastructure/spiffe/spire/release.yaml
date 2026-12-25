@@ -1,0 +1,90 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: spiffe
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://spiffe.github.io/helm-charts-hardened/
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: spire-crds
+  namespace: flux-system
+spec:
+  interval: 1h
+  chart:
+    spec:
+      chart: spire-crds
+      version: 0.6.1
+      sourceRef:
+        kind: HelmRepository
+        name: spiffe
+  releaseName: spire-crds
+  targetNamespace: spire-server
+  storageNamespace: spire-server
+  serviceAccountName: helm-controller
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: spire
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: spire-crds
+  interval: 1h
+  chart:
+    spec:
+      chart: spire
+      version: 0.31.2
+      sourceRef:
+        kind: HelmRepository
+        name: spiffe
+  releaseName: spire
+  targetNamespace: spire-server
+  storageNamespace: spire-server
+  serviceAccountName: helm-controller
+  install:
+    remediation:
+      retries: 3
+  upgrade:
+    remediation:
+      retries: 3
+  values:
+    global:
+      spire:
+        clusterName: eks-flux-demo
+        # IDs are spiffe://eks-flux.internal/ns/<namespace>/sa/<serviceaccount>,
+        # the same as with cert-manager, so workloads name peers the same way.
+        trustDomain: eks-flux.internal
+        caSubject:
+          country: US
+          organization: eks-flux
+          commonName: eks-flux.internal
+        recommendations:
+          enabled: true
+        namespaces:
+          create: false # namespaces.yaml
+    spire-server:
+      defaultX509SvidTTL: 1h
+      # The CA key and the registrations live on this volume. On EKS it needs
+      # the EBS CSI driver.
+      persistence:
+        type: pvc
+      controllerManager:
+        identities:
+          clusterSPIFFEIDs:
+            default:
+              # Adds the DNS names of any Service in front of the pod.
+              autoPopulateDNSNames: true
+    # Only for services outside the cluster that trust SPIRE through OIDC.
+    spiffe-oidc-discovery-provider:
+      enabled: false

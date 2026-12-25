@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Checks a running cluster against "Done when" in PLAN.md.
-# Usage: scripts/check.sh kind
+# Usage: scripts/check.sh kind|kind-spire
 . "$(dirname "$0")/lib.sh"
 use_cluster "${1:-}"
 need age-keygen jq kubectl sops
 
 NS=hello-spiffe
 ID=spiffe://eks-flux.internal/ns/$NS/sa
-SECRET=examples/hello-spiffe/deploy/secret.sops.yaml
+SECRET=examples/hello-spiffe/deploy/base/secret.sops.yaml
 INTRUDER=intruder-$RANDOM   # new each run, so old log lines can't match
 tmp=$(mktemp -d)
 cleanup() {
@@ -30,7 +30,7 @@ kubectl get --raw /readyz >/dev/null 2>&1 || die "can't reach the cluster; run s
 
 # 1. Everything Flux manages is Ready.
 all_ready() {
-  kubectl get fluxinstances,gitrepositories,ocirepositories,kustomizations.kustomize.toolkit.fluxcd.io,helmreleases -A -o json |
+  kubectl get fluxinstances,gitrepositories,ocirepositories,helmrepositories,kustomizations.kustomize.toolkit.fluxcd.io,helmreleases -A -o json |
     jq -e '(.items | length) >= 9 and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))' >/dev/null
 }
 check "1. every Flux resource is Ready" eventually all_ready
@@ -46,6 +46,9 @@ check "2c. git holds only ciphertext" scripts/check-encrypted.sh
 # 3. Each side saw the other's SPIFFE ID.
 check "3a. client verified the server" eventually logged hello-spiffe-client "got greeting" "peer=$ID/server "
 check "3b. server verified the client" eventually logged hello-spiffe-server "served greeting" "peer=$ID/client"
+if [ "$SPIFFE" = spire ]; then
+  check "3c. server certificate has its DNS name" eventually logged hello-spiffe-client "got greeting" "hello-spiffe-server.$NS.svc"
+fi
 
 # 4. The same client under another service account gets a valid certificate,
 #    and the server refuses it because of its ID.
@@ -81,8 +84,13 @@ allowed() { tenant create configmap probe --from-literal=a=b --dry-run=server -n
 refused() { ! allowed "$1" && grep -qi "is forbidden" "$tmp/err"; }
 check "6a. tenant can deploy to its own namespace" allowed "$NS"
 check "6b. tenant can't deploy to another namespace" refused default
-no_secrets() { [ "$(tenant auth can-i get secrets -n "$1" 2>/dev/null)" = no ]; }
-check "6c. tenant can't read the CA key" no_secrets cert-manager
+cannot() { [ "$(tenant auth can-i "$@" 2>/dev/null)" = no ]; }
+if [ "$SPIFFE" = spire ]; then
+  check "6c. tenant can't get into the SPIRE server" cannot create pods/exec -n spire-server
+  check "6c. tenant can't register identities" cannot create clusterspiffeids.spire.spiffe.io
+else
+  check "6c. tenant can't read the CA key" cannot get secrets -n cert-manager
+fi
 no_cross_refs() {
   kubectl get deployment kustomize-controller helm-controller -n flux-system -o json |
     jq -e 'all(.items[]; .spec.template.spec.containers[0].args | index("--no-cross-namespace-refs=true"))' >/dev/null

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Creates a cluster and hands it to Flux, which deploys the rest from GitHub.
-# Safe to run again. Usage: scripts/up.sh kind
+# Safe to run again. Usage: scripts/up.sh kind|kind-spire
+# kind gets SPIFFE certificates from cert-manager, kind-spire from SPIRE.
 . "$(dirname "$0")/lib.sh"
 use_cluster "${1:-}"
 need git helm jq kind kubectl podman
 
 FLUX_OPERATOR_VERSION=0.65.0
-IMAGE=$(sed -n 's/^ *image: *//p' examples/hello-spiffe/deploy/server.yaml)
+IMAGE=$(sed -n 's/^ *image: *//p' examples/hello-spiffe/deploy/base/server.yaml)
 
 for dir in tenants/*/; do
   app=$(basename "$dir")
@@ -49,13 +50,14 @@ charts=oci://ghcr.io/controlplaneio-fluxcd/charts
 helm upgrade --install flux-operator "$charts/flux-operator" --version "$FLUX_OPERATOR_VERSION" \
   -n flux-system --create-namespace --set web.networkPolicy.create=false --wait --timeout 3m >/dev/null
 helm upgrade --install flux "$charts/flux-instance" --version "$FLUX_OPERATOR_VERSION" \
-  -n flux-system -f cluster/flux-values.yaml --set instance.cluster.networkPolicy=false >/dev/null
+  -n flux-system -f cluster/flux-values.yaml --set instance.cluster.networkPolicy=false \
+  --set instance.sync.path="$SYNC_PATH" >/dev/null
 log "Flux installed; waiting up to 5 minutes for it to deploy everything"
 
 # One line per resource that isn't Ready, with Flux's own explanation.
 not_ready() {
   local kind
-  for kind in fluxinstances gitrepositories ocirepositories kustomizations.kustomize.toolkit.fluxcd.io helmreleases; do
+  for kind in fluxinstances gitrepositories ocirepositories helmrepositories kustomizations.kustomize.toolkit.fluxcd.io helmreleases; do
     kubectl get "$kind" -A -o json 2>/dev/null | jq -r '.items[]
       | (.status.conditions // [] | map(select(.type == "Ready")) | first) as $c
       | select($c.status != "True")

@@ -19,7 +19,8 @@ spec:
   sourceRef:
     kind: GitRepository
     name: hello-spiffe
-  path: ./examples/hello-spiffe/deploy
+  # ${spiffe} is set in clusters/<cluster>/tenants.yaml.
+  path: ./examples/hello-spiffe/deploy/overlays/${spiffe}
   targetNamespace: hello-spiffe
   serviceAccountName: flux
   decryption:
