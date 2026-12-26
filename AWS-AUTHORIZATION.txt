@@ -1,0 +1,16 @@
+IRSA:
+
+So the kubelet is initialized with a credential in its kubeconfig, and used it to request a ServiceAccount , which has a short lived token (so far all kubernetes-native, but with AWS-specific claims) Then an aws-aware controller uses that token to assume a role that can provision ebs volumes
+
+Pod Identity 
+Two identities and the node's IAM role are used by by eke-pod-identity-agent DaemonSet to call AssumeRoleForPodIdentity
+
+Agent and Workload Identity:
+Replaces AWS Credentials with SPIFFE
+https://docs.aws.amazon.com/IAM/latest/UserGuide/agent-workload-identity.html
+
+Claude's Version:
+IRSA: The kubelet uses its own credential to request a short-lived token for the pod's service account, and mounts it in the pod. The AWS SDK in the pod sends the token to STS (AssumeRoleWithWebIdentity). STS checks it against the cluster's OIDC provider and the role's trust policy, then returns temporary credentials for that role. For example, the EBS controller uses them to create volumes.
+Pod Identity: The pod also gets a service account token, but its SDK sends it to the eks-pod-identity-agent DaemonSet on the node. The agent uses the node's IAM role to call AssumeRoleForPodIdentity, passing the pod's token. EKS looks up which role is associated with that service account and returns temporary credentials for it. No OIDC provider is needed.
+Agent and Workload Identity (preview): Adds an AWS-issued SPIFFE identity to the Pod Identity role session. The role still grants access, but resource policies and CloudTrail can now identify the exact workload. The workload can also get SPIFFE tokens or certificates to prove its identity to services outside AWS.
+
