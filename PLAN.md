@@ -163,6 +163,51 @@ and `eksctl`. README.md covers starting and stopping each cluster.
 4. **Prove it on Kind.** Flux reads from GitHub, so this needs a push.
 5. **Prove it on EKS,** then tear it down.
 6. **README:** setup and teardown are done; onboarding and key rotation remain.
+7. **AWS workload identity,** once step 5 works. See the next section.
+
+## Later: AWS workload identity
+
+[IAM agent and workload identity](https://docs.aws.amazon.com/IAM/latest/UserGuide/agent-workload-identity.html)
+adds a SPIFFE identity, issued by AWS, to a Pod Identity role session. It builds
+on Pod Identity: the role still decides what a pod may do. It was in preview when
+its documentation was read on 2026-12-26, so recheck that before starting.
+
+**Part A: identities for AWS calls. Needs no CA.**
+
+1. Create an identity provider, a template and its attestation policy. The
+   policy admits only this cluster, namespace and service account.
+2. Attach them to the `server`'s existing Pod Identity association
+   (`--workload-identity-config`), and restart the pod.
+3. Give the S3 bucket a policy that names the server's SPIFFE ID
+   (`aws:OriginIdentity/Subject`, together with `aws:OriginIdentity/Issuer`).
+
+Done when the server can still use S3, a pod with the same role but another
+SPIFFE ID can't, CloudTrail shows the ID, and `down.sh` removes all of it.
+
+**Part B: AWS in place of cert-manager or SPIRE. Optional.**
+
+1. Add a cluster type `eks-iam`, with `clusters/demo-iam/` and no cert-manager
+   or SPIRE. EKS only: the documentation doesn't cover clusters outside AWS.
+2. Add an overlay `iam` that uses the Pod Identity agent's Workload API socket.
+   The app already supports one, through `SPIFFE_ENDPOINT_SOCKET`.
+3. Set `PEER_SPIFFE_ID` in the overlay. AWS's default IDs include the region and
+   cluster name, unlike those of the other two.
+4. Give the client a role, which it needs to get an identity, but no S3 access.
+   Check 8c, "client has no AWS role", then has to test for S3 access instead.
+5. Attach an AWS Private CA, which X.509 certificates require. **It is billed
+   separately; check the price first.**
+
+Certificates last 12 hours on EKS during the preview, so check 5 can't see a
+renewal within an hour.
+
+**Find out first:**
+
+- Whether `eksctl` supports it by then. 0.232.0 doesn't, so `up.sh` and
+  `down.sh` would call the AWS CLI, which probably needs to be newer than 2.27.38.
+- Whether the cluster gets `eks-pod-identity-agent` v1.5.0-eksbuild.3 or later,
+  which this needs. `cluster/eks.yaml.tmpl` doesn't pin a version.
+- Whether the agent's socket is mounted into pods automatically, or the overlay
+  has to do it.
 
 ## Done when `scripts/check.sh` passes on Kind and EKS
 
@@ -192,10 +237,8 @@ and `eksctl`. README.md covers starting and stopping each cluster.
 ## Needed from you
 
 - **Account and region:** set `AWS_PROFILE` and `AWS_REGION` for `up.sh eks`.
-- **Image:** push the tag `hello-spiffe/v0.2.0` to publish the version the
-  example uses. Kind can load a local build instead.
-- **Container package:** a new GHCR package may start private. If so, make it
-  public once in GitHub's settings.
+- **Container package:** 0.2.0 was published on 2026-12-26, but couldn't be
+  pulled without a login. Make the package public in GitHub's settings.
 - **Approval** before creating the EKS cluster.
 
 ## Not yet verified
