@@ -21,7 +21,7 @@ jobs:
       - run: go vet ./... && go test -race ./...
         working-directory: examples/hello-spiffe
 
-  # Tag hello-spiffe/v0.1.0 publishes ghcr.io/geekdotdev/hello-spiffe:0.1.0.
+  # Tag hello-spiffe/v0.2.0 publishes ghcr.io/geekdotdev/hello-spiffe:0.2.0.
   image:
     if: startsWith(github.ref, 'refs/tags/hello-spiffe/v')
     needs: test

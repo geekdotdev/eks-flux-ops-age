@@ -19,6 +19,7 @@ spec:
         app: hello-spiffe-server
     spec:
       # Decides the SPIFFE ID: spiffe://eks-flux.internal/ns/hello-spiffe/sa/server
+      # and, on EKS, the AWS role (podIdentityAssociations in cluster/eks.yaml.tmpl).
       serviceAccountName: server
       securityContext:
         runAsNonRoot: true
@@ -28,11 +29,18 @@ spec:
           type: RuntimeDefault
       containers:
         - name: server
-          image: ghcr.io/geekdotdev/hello-spiffe:0.1.0
+          image: ghcr.io/geekdotdev/hello-spiffe:0.2.0
           args: [server]
           env:
             - name: PEER_SPIFFE_ID
               value: spiffe://eks-flux.internal/ns/hello-spiffe/sa/client
+            # up.sh creates this ConfigMap on EKS. Without it the server skips S3.
+            - name: S3_BUCKET
+              valueFrom:
+                configMapKeyRef:
+                  name: aws
+                  key: bucket
+                  optional: true
           ports:
             - name: mtls
               containerPort: 8443

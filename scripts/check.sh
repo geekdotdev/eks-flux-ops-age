@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks a running cluster against "Done when" in PLAN.md.
-# Usage: scripts/check.sh kind|kind-spire
+# Usage: scripts/check.sh kind|kind-spire|eks|eks-spire
 . "$(dirname "$0")/lib.sh"
 use_cluster "${1:-}"
 need age-keygen jq kubectl sops
@@ -26,7 +26,7 @@ logs() { kubectl logs -n "$NS" "deployment/$1" --tail=-1 2>/dev/null; }
 # No grep -q on a pipe: it stops early, and pipefail reports that as a failure.
 logged() { logs "$1" | grep -F "$2" | grep -F "$3" >/dev/null; }
 
-kubectl get --raw /readyz >/dev/null 2>&1 || die "can't reach the cluster; run scripts/up.sh $1"
+kubectl get --raw /readyz >/dev/null 2>&1 || die "can't reach the cluster: run scripts/up.sh $1 (on EKS, check that AWS_PROFILE is signed in)"
 
 # 1. Everything Flux manages is Ready.
 all_ready() {
@@ -66,10 +66,13 @@ got_nothing() {
 check "4b. the intruder tried and got nothing" eventually got_nothing
 
 # 5. Certificates last an hour, so a renewal shows up only in an older cluster.
-serials=$(logs hello-spiffe-client | sed -n 's/.* serial=\([0-9]*\).*/\1/p' | sort -u | wc -l | tr -d ' ')
 pods=$(kubectl get pods -n "$NS" -l app=hello-spiffe-server -o json)
 restarts=$(jq '[.items[].status.containerStatuses[]?.restartCount] | add // 0' <<<"$pods")
 age=$(jq '[.items[].status.startTime | fromdateiso8601] | (now - min) / 60 | floor' <<<"$pods")
+# Only certificates seen since this server pod took over: an earlier pod had its own.
+since=$(jq -r '[.items[].status.startTime | fromdateiso8601] | max + 60 | todateiso8601' <<<"$pods")
+serials=$(kubectl logs -n "$NS" deployment/hello-spiffe-client --since-time="$since" |
+  sed -n 's/.* serial=\([0-9]*\).*/\1/p' | sort -u | wc -l | tr -d ' ')
 if [ "$serials" -ge 2 ] && [ "$restarts" = 0 ]; then
   pass "5. certificate renewed without a restart ($serials seen, server pod up $age minutes)"
 elif [ "$age" -lt 60 ]; then
@@ -106,6 +109,18 @@ if opens "$tmp/other.agekey" && ! opens "keys/$NS.agekey"; then
   pass "7. one app's key can't open another's secrets"
 else
   fail "7. one app's key can't open another's secrets"
+fi
+
+# 8. EKS only: the server uses S3 through its own role; the client has none.
+if [ "$PLATFORM" = eks ]; then
+  has_role() {
+    kubectl get pods -n "$NS" -l "app=$1" -o json |
+      jq -e '(.items | length) > 0 and all(.items[].spec.containers[]; any(.env[]?; .name == "AWS_CONTAINER_CREDENTIALS_FULL_URI"))' >/dev/null
+  }
+  has_no_role() { ! has_role "$1"; }
+  check "8a. server wrote to S3 and read it back" eventually logged hello-spiffe-server "used S3" "bucket="
+  check "8b. server gets its AWS role from Pod Identity" has_role hello-spiffe-server
+  check "8c. client has no AWS role" has_no_role hello-spiffe-client
 fi
 
 [ "$failed" = 0 ] || die "some checks failed"

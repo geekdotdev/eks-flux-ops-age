@@ -1,0 +1,15 @@
+# The default StorageClass on EKS. up.sh fills in the @...@ value.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ebs
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+  # down.sh looks for this tag to prove that no volume is left behind.
+  tagSpecification_1: "eks-flux-cluster=@CLUSTER@"
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer

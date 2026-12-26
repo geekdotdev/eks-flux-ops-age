@@ -28,7 +28,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: client
-          image: ghcr.io/geekdotdev/hello-spiffe:0.1.0
+          image: ghcr.io/geekdotdev/hello-spiffe:0.2.0
           args: [client]
           env:
             - name: PEER_SPIFFE_ID

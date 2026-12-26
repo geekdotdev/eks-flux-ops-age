@@ -33,6 +33,7 @@ csi-driver-spiffe v0.16.0.
 ```text
 cluster/
   eks.yaml.tmpl              eksctl ClusterConfig; AWS_REGION is required, no default
+  eks-storage.yaml.tmpl      encrypted default StorageClass for EKS
   kind.yaml                  local cluster for testing without AWS
   flux-values.yaml           FluxInstance: multitenant, syncs clusters/demo
 clusters/demo/               what Flux reads first, with cert-manager issuing
@@ -57,7 +58,7 @@ keys/                        age private keys, gitignored
 
 ### Bootstrap
 
-`scripts/up.sh kind|eks` can be rerun safely:
+`scripts/up.sh kind|kind-spire|eks|eks-spire` can be rerun safely:
 
 1. Create the cluster, with its own kubeconfig and never `~/.kube/config`.
    For EKS it prints what will be billed and refuses to run without `--yes`.
@@ -105,7 +106,7 @@ anyone who can read Secrets in the namespace can read the value.
 
 ### SPIFFE with SPIRE
 
-A cluster uses one or the other: `up.sh kind` or `up.sh kind-spire`. Each
+A cluster uses one or the other: SPIRE for names ending in `-spire`. Each
 `clusters/` folder selects the platform folder and, through `${spiffe}`, the
 overlay its tenants deploy.
 
@@ -116,8 +117,7 @@ overlay its tenants deploy.
   `spiffe-helper` sidecar.
 - Certificates also carry the DNS names of any Service in front of the pod.
 - There is no cert-manager. If one is added, leave its default approver on.
-- The SPIRE server keeps its CA key on a volume, so **EKS would need the EBS
-  CSI driver**, which the EKS details below leave out.
+- The SPIRE server keeps its CA key on a volume, so EKS has the EBS CSI driver.
 
 ### Tenants
 
@@ -142,22 +142,27 @@ One Go binary with two modes, each under its own service account:
   reads its greeting from the decrypted Secret. It never logs the value.
 - **client:** calls the server in a loop and checks the server's SPIFFE ID.
 
+On EKS, the server also writes an S3 object at startup and reads it back, using
+a role from Pod Identity that only its service account has. `up.sh` puts the
+bucket's name in the ConfigMap `aws`; without one, the server skips S3.
+
 It uses `go-spiffe/v2` and reloads the certificate files as they rotate. Its
 `GitRepository` points at this repository for now; moving the app out later
 means changing the URL and path.
 
 ## Build order
 
-Steps 1–4 were done on 2026-12-24. On Kind, every check passes,
-including certificate renewal without a restart. EKS support in the scripts
-and `cluster/eks.yaml.tmpl` come with step 5.
+Steps 1–4 were done on 2026-12-24. On 2026-12-26 every check passed on both
+Kind clusters, including certificate renewal without a restart. The EKS config
+and scripts for step 5 are written, and tested only with stand-ins for `aws`
+and `eksctl`. README.md covers starting and stopping each cluster.
 
 1. **Safety first:** `.gitignore`, keys, `.sops.yaml`, plaintext check and hook.
 2. **Example app:** code, tests, image, encrypted Secret.
 3. **Platform manifests:** Flux, cert-manager, SPIFFE, tenant.
 4. **Prove it on Kind.** Flux reads from GitHub, so this needs a push.
 5. **Prove it on EKS,** then tear it down.
-6. **README:** setup, onboarding, key rotation, teardown.
+6. **README:** setup and teardown are done; onboarding and key rotation remain.
 
 ## Done when `scripts/check.sh` passes on Kind and EKS
 
@@ -168,7 +173,8 @@ and `cluster/eks.yaml.tmpl` come with step 5.
 5. A certificate rotates without a pod restart.
 6. A tenant manifest aimed at another namespace is refused.
 7. An app's key can't decrypt a file encrypted for another app.
-8. After `down.sh`, no cluster, node or volume remains in AWS.
+8. On EKS, the server can use its S3 bucket, and the client has no AWS role.
+9. After `down.sh`, no cluster, node, volume or bucket remains in AWS.
 
 ## EKS details
 
@@ -176,15 +182,17 @@ and `cluster/eks.yaml.tmpl` come with step 5.
   endpoint is public and requires IAM authentication.
 - Pods can't reach the node's IAM credentials (`disablePodIMDS`).
 - VPC CNI network policy is on, so Flux's NetworkPolicies are enforced.
-- There is no EBS driver, load balancer, ingress or autoscaling. Nothing in the
-  example needs them, and leaving them out keeps teardown clean.
-- Rough cost is $0.20 an hour (control plane about $0.10, plus nodes, disks and
-  public IPs). This is an estimate from memory; check current pricing.
+- There is no load balancer, ingress or autoscaling. Nothing in the example
+  needs them, and leaving them out keeps teardown clean.
+- The EBS CSI driver is always installed, though only SPIRE uses it. `down.sh`
+  deletes the volumes before the cluster, then checks for any left behind.
+- Rough cost is $0.20 an hour. The control plane is $0.10 (AWS pricing page,
+  2026-12-26); nodes, disks and public IPs are estimated from memory.
 
 ## Needed from you
 
-- **Region:** set `AWS_REGION` when you run `up.sh eks`.
-- **Image:** push the tag `hello-spiffe/v0.1.0` to publish the version the
+- **Account and region:** set `AWS_PROFILE` and `AWS_REGION` for `up.sh eks`.
+- **Image:** push the tag `hello-spiffe/v0.2.0` to publish the version the
   example uses. Kind can load a local build instead.
 - **Container package:** a new GHCR package may start private. If so, make it
   public once in GitHub's settings.
@@ -192,10 +200,10 @@ and `cluster/eks.yaml.tmpl` come with step 5.
 
 ## Not yet verified
 
-- That this `eksctl` build accepts Kubernetes 1.36. The offline check stopped
-  at AWS authentication.
+- Anything against real AWS. `cluster/eks.yaml.tmpl` passes `eksctl`'s schema,
+  and AWS lists 1.36 as supported, but `eksctl` needs a sign-in to check more.
 - Flux's NetworkPolicies. Kind on podman cuts off all traffic for pods they
   select, so `up.sh` turns them off there. EKS will be their first test.
 
-The cert-manager and csi-driver-spiffe images all have arm64 builds (checked
-2026-12-24). The Flux images haven't been checked.
+The cert-manager, csi-driver-spiffe, flux-operator, SPIRE server and SPIRE agent
+images have arm64 builds. The other Flux and SPIRE images ran on arm64 Kind.

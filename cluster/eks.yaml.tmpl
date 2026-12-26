@@ -1,0 +1,71 @@
+# eksctl config for scripts/up.sh eks|eks-spire. eksctl has no templating: up.sh
+# replaces the @...@ values with sed and gives eksctl the finished file.
+# A cheap demo cluster, not a production one: see README.md.
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+metadata:
+  name: "@CLUSTER@"
+  region: "@REGION@"
+  version: "1.36"
+  tags:
+    # up.sh and down.sh refuse to touch a cluster without this tag.
+    project: eks-flux-ops-age
+
+# At the end of standard support, upgrade rather than pay the extended price.
+upgradePolicy:
+  supportType: STANDARD
+
+accessConfig:
+  authenticationMode: API
+
+# EKS requires two zones. The nodes use only the first.
+availabilityZones: ["@ZONE_A@", "@ZONE_B@"]
+vpc:
+  nat:
+    gateway: Disable
+  clusterEndpoints:
+    publicAccess: true # still needs IAM authentication
+    privateAccess: true
+
+addonsConfig:
+  disableDefaultAddons: true # the list below is complete
+addons:
+  - name: vpc-cni
+    # Without this, NetworkPolicies are accepted but do nothing.
+    configurationValues: '{"enableNetworkPolicy": "true"}'
+  - name: kube-proxy
+  - name: coredns
+  - name: eks-pod-identity-agent
+  # SPIRE keeps its CA key on a volume. Uses cluster/eks-storage.yaml.tmpl.
+  - name: aws-ebs-csi-driver
+    useDefaultPodIdentityAssociations: true
+
+# AWS access for applications: one role per service account, through EKS Pod
+# Identity. Anyone who can deploy to the namespace can use the role.
+iam:
+  podIdentityAssociations:
+    # hello-spiffe's client has its own service account and gets no AWS access.
+    - namespace: hello-spiffe
+      serviceAccountName: server
+      permissionPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [s3:GetObject, s3:PutObject]
+            Resource: "arn:aws:s3:::@BUCKET@/*"
+
+managedNodeGroups:
+  - name: nodes
+    amiFamily: AmazonLinux2023
+    instanceType: t4g.medium # arm64
+    desiredCapacity: 2
+    minSize: 2
+    maxSize: 2
+    availabilityZones: ["@ZONE_A@"]
+    # Public IPs in place of a NAT gateway. No inbound internet traffic.
+    privateNetworking: false
+    volumeType: gp3
+    volumeSize: 20
+    volumeEncrypted: true
+    # Keeps pods away from the node's IAM credentials.
+    disablePodIMDS: true

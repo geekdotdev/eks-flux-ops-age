@@ -1,6 +1,7 @@
 // hello-spiffe shows two workloads authenticating each other with SPIFFE
 // certificates, from either cert-manager's csi-driver-spiffe or SPIRE, and one of
-// them reading a secret that Flux decrypted from git.
+// them reading a secret that Flux decrypted from git. On EKS the server also uses
+// an S3 bucket.
 //
 //	hello-spiffe server   serves a greeting over mutual TLS
 //	hello-spiffe client   fetches it in a loop
@@ -50,6 +51,10 @@ func run(ctx context.Context, args []string) error {
 
 	switch args[0] {
 	case "server":
+		// Set on EKS only.
+		if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
+			go useS3(ctx, bucket)
+		}
 		return serve(ctx, certs, peer, env("GREETING_FILE", "/etc/hello-spiffe/greeting"))
 	case "client":
 		return poll(ctx, certs, peer, env("SERVER_URL", "https://hello-spiffe-server:8443"))
